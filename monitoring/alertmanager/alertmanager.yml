@@ -1,0 +1,25 @@
+# Reference Alertmanager config — deployed version renders the Slack webhook
+# from SSM Parameter Store (monitoring/alertmanager/alertmanager.yml.tmpl)
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: slack
+  group_by: ["alertname", "instance"]
+  group_wait: 10s
+  group_interval: 1m
+  repeat_interval: 4h
+
+receivers:
+  - name: slack
+    slack_configs:
+      - api_url: "https://hooks.slack.com/services/REPLACE/ME"
+        channel: "#alerts"
+        send_resolved: true
+        title: "{{ .Status | toUpper }}: {{ .CommonLabels.alertname }}"
+        text: >-
+          {{ range .Alerts }}
+          *Alert:* {{ .Annotations.summary }}
+          *Severity:* {{ .Labels.severity }}
+          *Instance:* {{ .Labels.instance }}
+          {{ end }}

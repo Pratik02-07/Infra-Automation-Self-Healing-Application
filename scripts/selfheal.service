@@ -1,0 +1,8 @@
+[Unit]
+Description=Self-healing healthcheck for demo-app
+After=docker.service
+Wants=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/app-healthcheck.sh

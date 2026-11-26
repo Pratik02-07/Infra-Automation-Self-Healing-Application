@@ -1,0 +1,88 @@
+name: Failure Drill and Recovery
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Operation to run via AWS SSM"
+        required: true
+        type: choice
+        options:
+          - failure-drill
+          - recover-app1
+          - recover-app2
+          - recover-all
+      env_name:
+        description: "Target Terraform environment tag"
+        required: false
+        default: "prod"
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  run:
+    name: ${{ inputs.action }}
+    runs-on: ubuntu-latest
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      ENV_NAME: ${{ inputs.env_name || vars.ENV_NAME || 'prod' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Assume AWS IAM Role via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Run failure drill
+        if: ${{ inputs.action == 'failure-drill' }}
+        run: |
+          chmod +x scripts/*.sh
+          NON_INTERACTIVE=true bash scripts/failure-drill.sh
+
+      - name: Recover target app server(s)
+        if: ${{ inputs.action != 'failure-drill' }}
+        run: |
+          chmod +x scripts/*.sh
+          TARGET="${{ inputs.action }}"
+          if [ "$TARGET" = "recover-all" ]; then
+            FILTER_NAME="Name=tag:Role,Values=app"
+          else
+            HOST="${TARGET#recover-}"
+            FILTER_NAME="Name=tag:Name,Values=${ENV_NAME}-${HOST}"
+          fi
+
+          IDS=$(aws ec2 describe-instances \
+            --region "$AWS_REGION" \
+            --filters \
+              "Name=tag:Project,Values=infrastructure-automation-capstone" \
+              "Name=tag:Environment,Values=${ENV_NAME}" \
+              "$FILTER_NAME" \
+              "Name=instance-state-name,Values=running" \
+            --query 'Reservations[].Instances[].InstanceId' \
+            --output text | tr '\t' ',')
+
+          if [ -z "$IDS" ]; then
+            echo "::error::No running instances matched $TARGET"
+            exit 1
+          fi
+
+          RECOVER_CMD=$(cat <<'EOF'
+          set -euo pipefail
+          cd /opt/demo-app
+          docker compose up -d --force-recreate
+          for _ in $(seq 1 24); do
+            if curl -fsS --max-time 5 http://127.0.0.1:8080/health >/dev/null 2>&1; then
+              echo "$(date -Is) host=$(hostname) manual_recovery=SUCCESS" | tee -a /var/log/selfheal.log
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "Recovery failed health check" >&2
+          exit 1
+          EOF
+          )
+          bash scripts/ssm-run.sh "$AWS_REGION" "$IDS" "$RECOVER_CMD"

@@ -1,0 +1,10 @@
+variable "env_name" { type = string }
+variable "vpc_id" { type = string }
+variable "admin_cidr" { type = string }
+variable "app_port" { type = number }
+variable "node_exporter_port" { type = number }
+variable "cadvisor_port" { type = number }
+variable "grafana_port" { type = number }
+variable "prometheus_port" { type = number }
+variable "alertmanager_port" { type = number }
+variable "tags" { type = map(string) }

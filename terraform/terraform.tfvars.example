@@ -1,0 +1,13 @@
+# Copy to terraform.tfvars and edit
+aws_region            = "us-east-1"
+env_name              = "prod"
+owner                 = "pratik"
+key_name              = "your-ec2-key-pair"   # optional; SSM is preferred
+admin_cidr            = "0.0.0.0/0"           # tighten to your IP for Grafana/Prometheus/SSH
+instance_type_control = "t3.small"
+instance_type_app     = "t3.micro"
+
+# GitHub Actions OIDC deploy role (set to your owner/repo before terraform apply)
+# github_repo                 = "your-org/your-repo"
+# github_branch               = "main"
+# create_github_oidc_provider = true

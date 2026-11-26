@@ -1,0 +1,197 @@
+name: Build and Deploy Platform
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "terraform/**"
+  workflow_dispatch:
+    inputs:
+      env_name:
+        description: "Target Terraform environment tag"
+        required: false
+        default: "prod"
+
+permissions:
+  contents: read
+  id-token: write
+  packages: write
+
+jobs:
+  build-and-push:
+    name: Build & Push demo-app to GHCR
+    runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set lowercased GHCR image name
+        id: meta
+        run: |
+          OWNER_LOWER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          SHORT_SHA="${GITHUB_SHA::7}"
+          echo "image=ghcr.io/${OWNER_LOWER}/demo-app:${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "latest=ghcr.io/${OWNER_LOWER}/demo-app:latest" >> "$GITHUB_OUTPUT"
+          echo "version=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: app
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.image }}
+            ${{ steps.meta.outputs.latest }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    name: Deploy via AWS SSM
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      ENV_NAME: ${{ inputs.env_name || vars.ENV_NAME || 'prod' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Assume AWS IAM Role via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Validate required secrets and push to SSM Parameter Store
+        env:
+          GRAFANA_PW: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+          SLACK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "$GRAFANA_PW" ]; then
+            echo "::error::Missing repository secret GRAFANA_ADMIN_PASSWORD"
+            exit 1
+          fi
+          SLACK_VAL="${SLACK_URL:-https://hooks.slack.com/services/REPLACE/ME}"
+          PREFIX="/infrastructure-automation/${ENV_NAME}"
+
+          aws ssm put-parameter --region "$AWS_REGION" --name "${PREFIX}/grafana_admin_password" --type SecureString --value "$GRAFANA_PW" --overwrite >/dev/null
+          aws ssm put-parameter --region "$AWS_REGION" --name "${PREFIX}/slack_webhook_url" --type SecureString --value "$SLACK_VAL" --overwrite >/dev/null
+          aws ssm put-parameter --region "$AWS_REGION" --name "${PREFIX}/ghcr_token" --type SecureString --value "$GHCR_TOKEN" --overwrite >/dev/null
+
+      - name: Discover EC2 instances by Terraform tags
+        id: ec2
+        run: |
+          INSTANCES_JSON=$(aws ec2 describe-instances \
+            --region "$AWS_REGION" \
+            --filters \
+              "Name=tag:Project,Values=infrastructure-automation-capstone" \
+              "Name=tag:Environment,Values=${ENV_NAME}" \
+              "Name=instance-state-name,Values=running" \
+            --output json)
+
+          eval "$(INSTANCES_JSON="$INSTANCES_JSON" ENV_NAME="$ENV_NAME" python3 - <<'PY'
+          import json, os, sys
+
+          data = json.loads(os.environ["INSTANCES_JSON"])
+          env_name = os.environ["ENV_NAME"]
+          control = None
+          apps = []
+
+          for res in data.get("Reservations", []):
+              for inst in res.get("Instances", []):
+                  tags = {t["Key"]: t["Value"] for t in inst.get("Tags", [])}
+                  role = tags.get("Role")
+                  name = tags.get("Name", inst["InstanceId"]).removeprefix(f"{env_name}-")
+                  info = {
+                      "id": inst["InstanceId"],
+                      "private_ip": inst.get("PrivateIpAddress", ""),
+                      "public_ip": inst.get("PublicIpAddress", ""),
+                      "name": name,
+                  }
+                  if role == "control":
+                      control = info
+                  elif role == "app":
+                      apps.append(info)
+
+          if not control or not apps:
+              print("echo '::error::Expected running control and app EC2 instances. Run terraform apply locally first.' >&2; exit 1", file=sys.stderr)
+              sys.exit(1)
+
+          apps.sort(key=lambda x: x["name"])
+          app_ids = ",".join(a["id"] for a in apps)
+          app_nodes = ",".join(f"{a['name']}={a['private_ip']}" for a in apps)
+          print(f'CONTROL_ID="{control["id"]}"')
+          print(f'CONTROL_IP="{control["public_ip"]}"')
+          print(f'APP_IDS="{app_ids}"')
+          print(f'APP_NODES="{app_nodes}"')
+          PY
+          )"
+
+          echo "control_id=$CONTROL_ID" >> "$GITHUB_OUTPUT"
+          echo "control_ip=$CONTROL_IP" >> "$GITHUB_OUTPUT"
+          echo "app_ids=$APP_IDS" >> "$GITHUB_OUTPUT"
+          echo "app_nodes=$APP_NODES" >> "$GITHUB_OUTPUT"
+
+      - name: Build compressed deploy bundle
+        id: bundle
+        run: |
+          chmod +x scripts/*.sh
+          BUNDLE_B64=$(tar -czf - app/docker-compose.yml nginx monitoring scripts | base64 -w0)
+          echo "b64=$BUNDLE_B64" >> "$GITHUB_OUTPUT"
+
+      - name: Configure and deploy app servers via SSM
+        run: |
+          SCRIPT=$(cat <<EOF
+          set -euo pipefail
+          rm -rf /tmp/arbor-deploy && mkdir -p /tmp/arbor-deploy
+          echo '${{ steps.bundle.outputs.b64 }}' | base64 -d | tar -xzf - -C /tmp/arbor-deploy
+          export BUNDLE_DIR=/tmp/arbor-deploy
+          export APP_IMAGE='${{ needs.build-and-push.outputs.image }}'
+          export APP_VERSION='${{ needs.build-and-push.outputs.version }}'
+          export ENV_NAME='${{ env.ENV_NAME }}'
+          export AWS_REGION='${{ env.AWS_REGION }}'
+          export GHCR_ACTOR='${{ github.actor }}'
+          bash /tmp/arbor-deploy/scripts/deploy-app.sh
+          rm -rf /tmp/arbor-deploy
+          EOF
+          )
+          bash scripts/ssm-run.sh "$AWS_REGION" "${{ steps.ec2.outputs.app_ids }}" "$SCRIPT"
+
+      - name: Configure and deploy control node via SSM
+        run: |
+          SCRIPT=$(cat <<EOF
+          set -euo pipefail
+          rm -rf /tmp/arbor-deploy && mkdir -p /tmp/arbor-deploy
+          echo '${{ steps.bundle.outputs.b64 }}' | base64 -d | tar -xzf - -C /tmp/arbor-deploy
+          export BUNDLE_DIR=/tmp/arbor-deploy
+          export ENV_NAME='${{ env.ENV_NAME }}'
+          export AWS_REGION='${{ env.AWS_REGION }}'
+          export APP_NODES='${{ steps.ec2.outputs.app_nodes }}'
+          bash /tmp/arbor-deploy/scripts/deploy-control.sh
+          rm -rf /tmp/arbor-deploy
+          EOF
+          )
+          bash scripts/ssm-run.sh "$AWS_REGION" "${{ steps.ec2.outputs.control_id }}" "$SCRIPT"
+
+      - name: Cleanup ephemeral GHCR token from SSM
+        if: always()
+        run: |
+          aws ssm delete-parameter --region "$AWS_REGION" --name "/infrastructure-automation/${ENV_NAME}/ghcr_token" >/dev/null 2>&1 || true
+
+      - name: Smoke tests
+        run: |
+          LB="${{ steps.ec2.outputs.control_ip }}"
+          curl -fsS "http://${LB}/nginx-health"
+          curl -fsS "http://${LB}/health"
+          curl -fsS "http://${LB}:9090/-/ready"
+          echo "Smoke tests passed — LB (http://${LB}) and Prometheus healthy"
