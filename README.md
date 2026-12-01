@@ -57,19 +57,19 @@ Provision cloud infrastructure locally with Terraform, build and push the Docker
 
 ## Requirements → Implementation Map
 
-| Capability | Where it is implemented |
-|---|---|
-| Terraform: VPC, subnets, security groups, 3 EC2 (1 control, 2 app) | `terraform/main.tf` + `terraform/modules/{vpc,security_groups,ec2}` |
-| Remote state in S3 + DynamoDB locking | `terraform/backend.tf` |
-| IAM: EC2 SSM + GitHub Actions OIDC deploy role | `terraform/modules/iam/main.tf` |
-| Linux hardening (`sshd`, `firewalld`, `chrony`) | `scripts/host-common.sh` |
-| Dockerized app built in CI & deployed from GHCR | `app/Dockerfile`, `app/docker-compose.yml`, `scripts/deploy-app.sh` |
-| Nginx load balancer across 2 app servers with health checks | `nginx/nginx.conf.tmpl`, `nginx/docker-compose.yml`, `scripts/deploy-control.sh` |
-| Prometheus + Node Exporter + cAdvisor metrics | `monitoring/prometheus/`, `monitoring/agents-compose.yml`, `monitoring/docker-compose.yml` |
-| Grafana dashboards: CPU, memory, disk, network, targets | `monitoring/grafana/dashboards/capstone-dashboard.json` |
-| Alert rules → Slack via Alertmanager | `monitoring/prometheus/alert.rules.yml`, `monitoring/alertmanager/alertmanager.yml.tmpl` |
-| CI/CD & recovery workflows (no Jenkins/Ansible) | `.github/workflows/{terraform-validate,deploy,drill-and-recover}.yml` |
-| Self-healing + failure drills via AWS SSM | `scripts/app-healthcheck.sh`, `scripts/selfheal.{service,timer}`, `scripts/failure-drill.sh` |
+| Capability                                                         | Where it is implemented                                                                      |
+| ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| Terraform: VPC, subnets, security groups, 3 EC2 (1 control, 2 app) | `terraform/main.tf` + `terraform/modules/{vpc,security_groups,ec2}`                          |
+| Remote state in S3 + DynamoDB locking                              | `terraform/backend.tf`                                                                       |
+| IAM: EC2 SSM + GitHub Actions OIDC deploy role                     | `terraform/modules/iam/main.tf`                                                              |
+| Linux hardening (`sshd`, `firewalld`, `chrony`)                    | `scripts/host-common.sh`                                                                     |
+| Dockerized app built in CI & deployed from GHCR                    | `app/Dockerfile`, `app/docker-compose.yml`, `scripts/deploy-app.sh`                          |
+| Nginx load balancer across 2 app servers with health checks        | `nginx/nginx.conf.tmpl`, `nginx/docker-compose.yml`, `scripts/deploy-control.sh`             |
+| Prometheus + Node Exporter + cAdvisor metrics                      | `monitoring/prometheus/`, `monitoring/agents-compose.yml`, `monitoring/docker-compose.yml`   |
+| Grafana dashboards: CPU, memory, disk, network, targets            | `monitoring/grafana/dashboards/capstone-dashboard.json`                                      |
+| Alert rules → Slack via Alertmanager                               | `monitoring/prometheus/alert.rules.yml`, `monitoring/alertmanager/alertmanager.yml.tmpl`     |
+| CI/CD & recovery workflows (no Jenkins/Ansible)                    | `.github/workflows/{terraform-validate,deploy,drill-and-recover}.yml`                        |
+| Self-healing + failure drills via AWS SSM                          | `scripts/app-healthcheck.sh`, `scripts/selfheal.{service,timer}`, `scripts/failure-drill.sh` |
 
 ---
 
@@ -128,12 +128,12 @@ Infrastructure Automation and Self-Healing Application Platform/
 
 ## Prerequisites
 
-| Tool | Version | Purpose |
-|---|---|---|
-| Terraform | ≥ 1.5 | Provision AWS infrastructure locally |
-| AWS CLI v2 | latest | Configure local credentials, create state bucket, run SSM |
-| Python | ≥ 3.11 | Flask app (optional local testing) |
-| Docker | latest | Local testing only |
+| Tool       | Version | Purpose                                                   |
+| ---------- | ------- | --------------------------------------------------------- |
+| Terraform  | ≥ 1.5   | Provision AWS infrastructure locally                      |
+| AWS CLI v2 | latest  | Configure local credentials, create state bucket, run SSM |
+| Python     | ≥ 3.11  | Flask app (optional local testing)                        |
+| Docker     | latest  | Local testing only                                        |
 
 ---
 
@@ -142,18 +142,24 @@ Infrastructure Automation and Self-Healing Application Platform/
 ### 1. One-time AWS setup (remote state)
 
 ```bash
-export AWS_REGION=us-east-1
+export AWS_REGION=ap-south-1
 
-aws s3 mb s3://pratik-terraform-state --region $AWS_REGION
-aws s3api put-bucket-versioning --bucket pratik-terraform-state --versioning-configuration Status=Enabled
-aws s3api put-bucket-encryption --bucket pratik-terraform-state \
+# Every region except ap-south-1 requires an explicit LocationConstraint.
+aws s3api create-bucket --bucket pratik-terraform-state --region "$AWS_REGION" \
+  --create-bucket-configuration LocationConstraint="$AWS_REGION"
+aws s3api put-bucket-versioning --bucket pratik-terraform-state --region "$AWS_REGION" \
+  --versioning-configuration Status=Enabled
+aws s3api put-bucket-encryption --bucket pratik-terraform-state --region "$AWS_REGION" \
   --server-side-encryption-configuration '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
+aws s3api put-public-access-block --bucket pratik-terraform-state --region "$AWS_REGION" \
+  --public-access-block-configuration "BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true"
 
 aws dynamodb create-table \
   --table-name pratik-terraform-lock \
   --attribute-definitions AttributeName=LockID,AttributeType=S \
   --key-schema AttributeName=LockID,KeyType=HASH \
-  --billing-mode PAY_PER_REQUEST
+  --billing-mode PAY_PER_REQUEST \
+  --region "$AWS_REGION"
 ```
 
 > Change the bucket/table names in `terraform/backend.tf` if you already use these.
@@ -185,7 +191,7 @@ In **GitHub → Settings → Secrets and variables → Actions**:
   - `GRAFANA_ADMIN_PASSWORD`: initial password for Grafana `admin` user
   - `SLACK_WEBHOOK_URL`: Slack incoming webhook URL for Alertmanager (optional; falls back to placeholder if omitted)
 - **Variables (optional):**
-  - `AWS_REGION`: defaults to `us-east-1`
+  - `AWS_REGION`: defaults to `ap-south-1`
   - `ENV_NAME`: defaults to `prod`
 
 ### 4. Deploy via GitHub Actions
@@ -194,13 +200,13 @@ Push to `main` or manually trigger **Build and Deploy Platform** (`deploy.yml`) 
 
 ### 5. Verify
 
-| URL | What you should see |
-|---|---|
-| `http://<control-ip>/` | Demo app (refresh a few times — hostname alternates between app1 and app2, proving load balancing) |
-| `http://<control-ip>/nginx-health` | `healthy` |
-| `http://<control-ip>:3000` | Grafana (`admin` / `GRAFANA_ADMIN_PASSWORD`) |
-| `http://<control-ip>:9090` | Prometheus → Status → Targets (all UP) |
-| `http://<control-ip>:9093` | Alertmanager UI |
+| URL                                | What you should see                                                                                |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `http://<control-ip>/`             | Demo app (refresh a few times — hostname alternates between app1 and app2, proving load balancing) |
+| `http://<control-ip>/nginx-health` | `healthy`                                                                                          |
+| `http://<control-ip>:3000`         | Grafana (`admin` / `GRAFANA_ADMIN_PASSWORD`)                                                       |
+| `http://<control-ip>:9090`         | Prometheus → Status → Targets (all UP)                                                             |
+| `http://<control-ip>:9093`         | Alertmanager UI                                                                                    |
 
 ---
 
@@ -210,13 +216,13 @@ Push to `main` or manually trigger **Build and Deploy Platform** (`deploy.yml`) 
 
 **Alert rules** (`monitoring/prometheus/alert.rules.yml`):
 
-| Alert | Expression (summary) | For | Severity |
-|---|---|---|---|
-| `InstanceDown` | `up == 0` | 1m | critical |
-| `HighCpuUsage` | `100 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m]))*100 > 80` | 2m | warning |
-| `HighMemoryUsage` | `(1 - MemAvailable/MemTotal)*100 > 85` | 5m | warning |
-| `DiskSpaceLow` | `(1 - avail/size)*100 > 80` | 5m | warning |
-| `ContainerDown` | `absent(container_last_seen{name=~".*demo-app.*"})` or stale > 60s | 1m | critical |
+| Alert             | Expression (summary)                                                | For | Severity |
+| ----------------- | ------------------------------------------------------------------- | --- | -------- |
+| `InstanceDown`    | `up == 0`                                                           | 1m  | critical |
+| `HighCpuUsage`    | `100 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m]))*100 > 80` | 2m  | warning  |
+| `HighMemoryUsage` | `(1 - MemAvailable/MemTotal)*100 > 85`                              | 5m  | warning  |
+| `DiskSpaceLow`    | `(1 - avail/size)*100 > 80`                                         | 5m  | warning  |
+| `ContainerDown`   | `absent(container_last_seen{name=~".*demo-app.*"})` or stale > 60s  | 1m  | critical |
 
 All alerts route to **Slack** through Alertmanager (`SLACK_WEBHOOK_URL` stored in SSM Parameter Store as `SecureString`).
 
@@ -248,13 +254,13 @@ Failure → selfheal.timer detects (≤60s) → force-recreate container
 Run locally with AWS CLI credentials configured (or trigger `drill-and-recover.yml` in GitHub Actions):
 
 ```bash
-ENV_NAME=prod AWS_REGION=us-east-1 bash scripts/failure-drill.sh
+ENV_NAME=prod AWS_REGION=ap-south-1 bash scripts/failure-drill.sh
 ```
 
-| Drill | Action | Detection | Recovery evidence |
-|---|---|---|---|
-| 1. Container down | `docker stop demo-app` on app1 via SSM | Grafana container panel drops; `ContainerDown` alert to Slack | Within ~60s self-heal recreates container; `/health` 200; alert resolves |
-| 2. Disk pressure | Fill root filesystem to ~85% on app2 via SSM (`FILL_TARGET_PCT`) | `DiskSpaceLow` alert (>80%) | Remove file; alert resolves |
+| Drill             | Action                                                           | Detection                                                     | Recovery evidence                                                        |
+| ----------------- | ---------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| 1. Container down | `docker stop demo-app` on app1 via SSM                           | Grafana container panel drops; `ContainerDown` alert to Slack | Within ~60s self-heal recreates container; `/health` 200; alert resolves |
+| 2. Disk pressure  | Fill root filesystem to ~85% on app2 via SSM (`FILL_TARGET_PCT`) | `DiskSpaceLow` alert (>80%)                                   | Remove file; alert resolves                                              |
 
 ---
 
@@ -274,14 +280,14 @@ ENV_NAME=prod AWS_REGION=us-east-1 bash scripts/failure-drill.sh
 
 ## Operations Runbook
 
-| Symptom | Likely cause | Action |
-|---|---|---|
-| App 502/504 via LB | App container down on one/both servers | Check `/var/log/selfheal.log` via SSM or run `drill-and-recover.yml` (`recover-all`) |
-| Grafana shows no data | Prometheus target down | Prometheus → Targets; check SG allows 9100/8081 from control SG |
-| `InstanceDown` alert | EC2 stopped / unreachable | `aws ec2 describe-instances`; restart instance; re-run `deploy.yml` |
-| `DiskSpaceLow` | Logs/images filling disk | `docker system prune -af` via SSM; compose log rotation limits to 3 × 10 MB |
-| Deploy fails on SSM | Instance still bootstrapping or SSM agent offline | Wait 1–2 min after `terraform apply`, check `aws ssm describe-instance-information` |
-| Terraform lock error | Stale DynamoDB lock | Confirm no local apply running; `terraform force-unlock <LOCK_ID>` |
+| Symptom               | Likely cause                                      | Action                                                                               |
+| --------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| App 502/504 via LB    | App container down on one/both servers            | Check `/var/log/selfheal.log` via SSM or run `drill-and-recover.yml` (`recover-all`) |
+| Grafana shows no data | Prometheus target down                            | Prometheus → Targets; check SG allows 9100/8081 from control SG                      |
+| `InstanceDown` alert  | EC2 stopped / unreachable                         | `aws ec2 describe-instances`; restart instance; re-run `deploy.yml`                  |
+| `DiskSpaceLow`        | Logs/images filling disk                          | `docker system prune -af` via SSM; compose log rotation limits to 3 × 10 MB          |
+| Deploy fails on SSM   | Instance still bootstrapping or SSM agent offline | Wait 1–2 min after `terraform apply`, check `aws ssm describe-instance-information`  |
+| Terraform lock error  | Stale DynamoDB lock                               | Confirm no local apply running; `terraform force-unlock <LOCK_ID>`                   |
 
 ---
 
