@@ -7,7 +7,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_NAME="${ENV_NAME:-prod}"
 AWS_REGION="${AWS_REGION:-us-east-1}"
 NON_INTERACTIVE="${NON_INTERACTIVE:-false}"
+FILL_TARGET_PCT="${FILL_TARGET_PCT:-85}"
 PAUSE=5
+
+if [ "$FILL_TARGET_PCT" -lt 50 ] || [ "$FILL_TARGET_PCT" -gt 90 ]; then
+  echo "FILL_TARGET_PCT must be between 50 and 90 (got ${FILL_TARGET_PCT})" >&2
+  exit 1
+fi
 
 find_instance() {
   local name_tag="$1" field="$2"
@@ -39,11 +45,23 @@ curl -fsS "${LB_URL}/health" && echo " [OK]"
 sleep "$PAUSE"
 
 if [ "$NON_INTERACTIVE" != "true" ]; then
-  section "DRILL 2 — Fill disk on app2 ($APP2_ID) to test DiskSpaceLow alert"
-  bash "${SCRIPT_DIR}/ssm-run.sh" "$AWS_REGION" "$APP2_ID" "fallocate -l 8G /tmp/diskfill || dd if=/dev/zero of=/tmp/diskfill bs=1M count=8192"
-  echo "Disk filled. Watch Grafana disk panel / Alertmanager for DiskSpaceLow (~5m)."
+  section "DRILL 2 — Fill root disk on app2 ($APP2_ID) to ~${FILL_TARGET_PCT}% to test DiskSpaceLow alert"
+  # Compute the fill size on the instance so the drill works on any volume size
+  # and always leaves headroom for Docker, logs, and the SSM agent.
+  read -r -d '' DISK_FILL_SCRIPT <<EOF || true
+set -euo pipefail
+size_kb=\$(df --output=size / | tail -1)
+used_kb=\$(df --output=used / | tail -1)
+target_kb=\$(( size_kb * ${FILL_TARGET_PCT} / 100 ))
+fill_kb=\$(( target_kb - used_kb ))
+[ "\$fill_kb" -ge 1048576 ] || fill_kb=1048576
+fallocate -l "\${fill_kb}K" /tmp/diskfill || dd if=/dev/zero of=/tmp/diskfill bs=1M count=\$(( fill_kb / 1024 )) status=none
+df -h /
+EOF
+  bash "${SCRIPT_DIR}/ssm-run.sh" "$AWS_REGION" "$APP2_ID" "$DISK_FILL_SCRIPT"
+  echo "Disk filled to ~${FILL_TARGET_PCT}%. Watch Grafana disk panel / Alertmanager for DiskSpaceLow (~5m)."
   read -r -p "Press Enter to clean up /tmp/diskfill..." _
-  bash "${SCRIPT_DIR}/ssm-run.sh" "$AWS_REGION" "$APP2_ID" "rm -f /tmp/diskfill"
+  bash "${SCRIPT_DIR}/ssm-run.sh" "$AWS_REGION" "$APP2_ID" "rm -f /tmp/diskfill && df -h /"
 fi
 
 echo "Failure drill completed."

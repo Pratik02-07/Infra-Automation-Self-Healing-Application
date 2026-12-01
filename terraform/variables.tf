@@ -109,6 +109,17 @@ variable "alertmanager_port" {
   default = 9093
 }
 
+variable "root_volume_size" {
+  description = "Root EBS volume size in GiB for all nodes"
+  type        = number
+  default     = 20
+
+  validation {
+    condition     = var.root_volume_size >= 8 && var.root_volume_size <= 100
+    error_message = "root_volume_size must be between 8 and 100 GiB."
+  }
+}
+
 variable "enable_termination_protection" {
   description = "Enable EC2 termination protection (disable before terraform destroy)"
   type        = bool

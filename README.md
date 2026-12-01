@@ -170,6 +170,10 @@ terraform apply tfplan
 terraform output
 ```
 
+> If your AWS account already has the GitHub OIDC provider (`token.actions.githubusercontent.com`),
+> set `create_github_oidc_provider = false` in `terraform.tfvars`; otherwise `apply` fails with `EntityAlreadyExists`.
+> If Terraform was previously initialised with `-backend=false`, run `terraform init -reconfigure`.
+
 Expected outputs include `control_public_ip`, `app_private_ips`, `lb_url`, `grafana_url`, `prometheus_url`, `ssm_commands`, and `github_actions_role_arn`.
 
 ### 3. Configure GitHub Repository Secrets & Variables
@@ -250,7 +254,7 @@ ENV_NAME=prod AWS_REGION=us-east-1 bash scripts/failure-drill.sh
 | Drill | Action | Detection | Recovery evidence |
 |---|---|---|---|
 | 1. Container down | `docker stop demo-app` on app1 via SSM | Grafana container panel drops; `ContainerDown` alert to Slack | Within ~60s self-heal recreates container; `/health` 200; alert resolves |
-| 2. Disk pressure | `fallocate -l 8G /tmp/diskfill` on app2 via SSM | `DiskSpaceLow` alert (>80%) | Remove file; alert resolves |
+| 2. Disk pressure | Fill root filesystem to ~85% on app2 via SSM (`FILL_TARGET_PCT`) | `DiskSpaceLow` alert (>80%) | Remove file; alert resolves |
 
 ---
 

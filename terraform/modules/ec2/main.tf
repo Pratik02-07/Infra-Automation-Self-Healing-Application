@@ -33,6 +33,13 @@ resource "aws_instance" "this" {
     Role = var.role
   })
 
+  root_block_device {
+    volume_type           = "gp3"
+    volume_size           = var.root_volume_size
+    encrypted             = true
+    delete_on_termination = true
+  }
+
   # Optional protection (disable before terraform destroy)
   disable_api_termination = var.termination_protection
 

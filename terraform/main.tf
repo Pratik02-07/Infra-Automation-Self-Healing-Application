@@ -73,6 +73,7 @@ module "ec2" {
   iam_instance_profile   = module.iam.instance_profile_name
   instance_type          = each.value.instance_type
   key_name               = var.key_name
+  root_volume_size       = var.root_volume_size
   termination_protection = var.enable_termination_protection
 
   tags = merge(local.common_tags, {

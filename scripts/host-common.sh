@@ -5,7 +5,18 @@ set -euo pipefail
 
 EXTRA_PORTS=("$@")
 
-dnf install -y -q curl git tar unzip chrony firewalld awscli
+# Wait for EC2 user-data (Docker install) to finish before touching dnf/systemd.
+# SSM can report the instance Online while cloud-init is still running.
+for _ in $(seq 1 60); do
+  [ -f /var/log/bootstrap-done ] && break
+  sleep 10
+done
+if [ ! -f /var/log/bootstrap-done ]; then
+  echo "EC2 user-data bootstrap did not finish within 10 minutes" >&2
+  exit 1
+fi
+
+dnf install -y -q curl git tar unzip chrony firewalld awscli-2
 
 systemctl enable --now chronyd
 systemctl enable --now docker
