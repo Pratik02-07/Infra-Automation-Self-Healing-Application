@@ -16,7 +16,8 @@ if [ ! -f /var/log/bootstrap-done ]; then
   exit 1
 fi
 
-dnf install -y -q curl git tar unzip chrony firewalld awscli-2
+# AL2023 ships curl-minimal; installing full curl conflicts
+dnf install -y -q git tar unzip chrony firewalld awscli-2
 
 systemctl enable --now chronyd
 systemctl enable --now docker

@@ -26,7 +26,8 @@ resource "aws_instance" "this" {
   iam_instance_profile   = var.iam_instance_profile
   key_name               = var.key_name
 
-  user_data = base64encode(file("${path.module}/user-data.sh"))
+  user_data                   = base64encode(file("${path.module}/user-data.sh"))
+  user_data_replace_on_change = true
 
   tags = merge(var.tags, {
     Name = "${var.env_name}-${var.name}"

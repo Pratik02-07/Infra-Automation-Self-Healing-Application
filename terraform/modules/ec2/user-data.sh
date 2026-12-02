@@ -5,8 +5,8 @@ set -euxo pipefail
 
 dnf update -y
 
-# Docker Engine
-dnf install -y docker curl
+# Docker Engine (AL2023 ships curl-minimal; installing full curl conflicts)
+dnf install -y docker
 systemctl enable --now docker
 
 # Docker Compose v2 plugin
