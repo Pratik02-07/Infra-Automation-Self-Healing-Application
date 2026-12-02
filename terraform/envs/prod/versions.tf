@@ -8,15 +8,3 @@ terraform {
     }
   }
 }
-
-provider "aws" {
-  region = var.aws_region
-
-  default_tags {
-    tags = {
-      Project   = "infrastructure-automation-capstone"
-      ManagedBy = "terraform"
-      Owner     = var.owner
-    }
-  }
-}

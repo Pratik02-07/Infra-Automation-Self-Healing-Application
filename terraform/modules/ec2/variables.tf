@@ -12,13 +12,24 @@ variable "role" {
     error_message = "role must be control or app."
   }
 }
-
-variable "env_name" { type = string }
-variable "vpc_id" { type = string }
-variable "subnet_id" { type = string }
-variable "security_group_ids" { type = list(string) }
-variable "iam_instance_profile" { type = string }
-variable "instance_type" { type = string }
+variable "env_name" {
+  type = string
+}
+variable "vpc_id" {
+  type = string
+}
+variable "subnet_id" {
+  type = string
+}
+variable "security_group_ids" {
+  type = list(string)
+}
+variable "iam_instance_profile" {
+  type = string
+}
+variable "instance_type" {
+  type = string
+}
 variable "key_name" {
   type    = string
   default = null

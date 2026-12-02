@@ -9,13 +9,19 @@ venv/
 *.tfstate
 *.tfstate.*
 *.tfplan
+tfplan
 crash.log
 override.tf
 override.tf.json
-terraform.tfvars
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
 
 # Local deploy / env secrets
 .env
+.env.*
+*.pem
+*.key
 *.retry
 
 # OS / editor
@@ -24,4 +30,3 @@ Thumbs.db
 .vscode/
 .idea/
 *.log
-terraform/tfplan

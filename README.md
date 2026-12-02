@@ -2,7 +2,7 @@
 
 Provision cloud infrastructure locally with Terraform, build and push the Dockerized app to GHCR with GitHub Actions, configure and deploy over AWS Systems Manager (SSM) via OIDC, run the app behind an Nginx load balancer across two app servers, monitor everything with Prometheus/Grafana/Alertmanager, and recover automatically when a container fails.
 
-> **Stack:** Terraform (local) • AWS (VPC, EC2, S3, IAM OIDC, SSM) • GitHub Actions • GHCR • Docker • Nginx • Prometheus • Grafana • Alertmanager • Node Exporter • cAdvisor
+> **Stack:** Terraform • AWS (VPC, EC2, S3, IAM OIDC, SSM) • GitHub Actions • GHCR • Docker • Nginx • Prometheus • Grafana • Alertmanager • Node Exporter • cAdvisor
 
 ---
 
@@ -59,8 +59,8 @@ Provision cloud infrastructure locally with Terraform, build and push the Docker
 
 | Capability                                                         | Where it is implemented                                                                      |
 | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
-| Terraform: VPC, subnets, security groups, 3 EC2 (1 control, 2 app) | `terraform/main.tf` + `terraform/modules/{vpc,security_groups,ec2}`                          |
-| Remote state in S3 + DynamoDB locking                              | `terraform/backend.tf`                                                                       |
+| Terraform: VPC, subnets, security groups, 3 EC2 (1 control, 2 app) | `terraform/envs/prod/main.tf` + `terraform/modules/{vpc,security_groups,ec2}`                |
+| Remote state in S3 + DynamoDB locking                              | `terraform/envs/prod/backend.hcl` (config) + `terraform/global/s3_backend` (bootstrap)       |
 | IAM: EC2 SSM + GitHub Actions OIDC deploy role                     | `terraform/modules/iam/main.tf`                                                              |
 | Linux hardening (`sshd`, `firewalld`, `chrony`)                    | `scripts/host-common.sh`                                                                     |
 | Dockerized app built in CI & deployed from GHCR                    | `app/Dockerfile`, `app/docker-compose.yml`, `scripts/deploy-app.sh`                          |
@@ -98,12 +98,19 @@ Infrastructure Automation and Self-Healing Application Platform/
 │       ├── dashboards/capstone-dashboard.json
 │       └── provisioning/{dashboards,datasources}/
 ├── terraform/
-│   ├── versions.tf
-│   ├── backend.tf                        # S3 remote state + DynamoDB lock
-│   ├── main.tf                           # root module (VPC + SG + IAM + 3 EC2)
-│   ├── variables.tf
-│   ├── outputs.tf
-│   ├── terraform.tfvars.example
+│   ├── global/
+│   │   └── s3_backend/                  # Bootstrap: state bucket + lock table (apply FIRST)
+│   ├── envs/
+│   │   └── prod/                         # The one environment
+│   │       ├── backend.hcl              # Single source of truth: bucket/key/region/lock table
+│   │       ├── backend.tf               # backend "s3" {} (partial config, no hardcoded values)
+│   │       ├── versions.tf              # terraform + provider version constraints
+│   │       ├── providers.tf             # aws provider + default_tags = local.common_tags
+│   │       ├── locals.tf                # the one tag map + the instances map
+│   │       ├── variables.tf             # ALL variable declarations, in one place
+│   │       ├── main.tf                  # module wiring only - no resources
+│   │       ├── outputs.tf
+│   │       └── terraform.tfvars.example
 │   └── modules/
 │       ├── vpc/
 │       ├── security_groups/
@@ -131,7 +138,7 @@ Infrastructure Automation and Self-Healing Application Platform/
 | Tool       | Version | Purpose                                                   |
 | ---------- | ------- | --------------------------------------------------------- |
 | Terraform  | ≥ 1.5   | Provision AWS infrastructure locally                      |
-| AWS CLI v2 | latest  | Configure local credentials, create state bucket, run SSM |
+| AWS CLI v2 | latest  | Configure local credentials, apply the state backend, run SSM |
 | Python     | ≥ 3.11  | Flask app (optional local testing)                        |
 | Docker     | latest  | Local testing only                                        |
 
@@ -142,35 +149,24 @@ Infrastructure Automation and Self-Healing Application Platform/
 ### 1. One-time AWS setup (remote state)
 
 ```bash
-export AWS_REGION=ap-south-1
-
-# Every region except ap-south-1 requires an explicit LocationConstraint.
-aws s3api create-bucket --bucket pratik-terraform-state --region "$AWS_REGION" \
-  --create-bucket-configuration LocationConstraint="$AWS_REGION"
-aws s3api put-bucket-versioning --bucket pratik-terraform-state --region "$AWS_REGION" \
-  --versioning-configuration Status=Enabled
-aws s3api put-bucket-encryption --bucket pratik-terraform-state --region "$AWS_REGION" \
-  --server-side-encryption-configuration '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
-aws s3api put-public-access-block --bucket pratik-terraform-state --region "$AWS_REGION" \
-  --public-access-block-configuration "BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true"
-
-aws dynamodb create-table \
-  --table-name pratik-terraform-lock \
-  --attribute-definitions AttributeName=LockID,AttributeType=S \
-  --key-schema AttributeName=LockID,KeyType=HASH \
-  --billing-mode PAY_PER_REQUEST \
-  --region "$AWS_REGION"
+# Creates the state bucket + DynamoDB lock table from code.
+# Names/region live in terraform/global/s3_backend/variables.tf.
+cd terraform/global/s3_backend
+terraform init
+terraform apply
+cd ../../..       # back to the project root
 ```
 
-> Change the bucket/table names in `terraform/backend.tf` if you already use these.
+> The created names are wired into `envs/prod/backend.hcl` (single source of
+> truth for the backend). If you change them, change them there too.
 
 ### 2. Provision infrastructure locally
 
 ```bash
-cd terraform
+cd terraform/envs/prod
 cp terraform.tfvars.example terraform.tfvars
 # Set github_repo = "your-org/your-repo" (and tighten admin_cidr)
-terraform init
+terraform init -backend-config backend.hcl
 terraform plan -out=tfplan
 terraform apply tfplan
 terraform output
@@ -178,7 +174,7 @@ terraform output
 
 > If your AWS account already has the GitHub OIDC provider (`token.actions.githubusercontent.com`),
 > set `create_github_oidc_provider = false` in `terraform.tfvars`; otherwise `apply` fails with `EntityAlreadyExists`.
-> If Terraform was previously initialised with `-backend=false`, run `terraform init -reconfigure`.
+> CI runs `terraform init -backend=false` (no AWS credentials needed); locally, always init with `-backend-config backend.hcl`.
 
 Expected outputs include `control_public_ip`, `app_private_ips`, `lb_url`, `grafana_url`, `prometheus_url`, `ssm_commands`, and `github_actions_role_arn`.
 
@@ -266,7 +262,7 @@ ENV_NAME=prod AWS_REGION=ap-south-1 bash scripts/failure-drill.sh
 
 ## GitHub Actions Automation
 
-- **`.github/workflows/terraform-validate.yml`**: Runs `terraform fmt -check -recursive` and `terraform validate` on pull requests.
+- **`.github/workflows/terraform-validate.yml`**: Runs `terraform fmt -check -recursive` over `terraform/`, then `terraform init -backend=false` + `terraform validate` on **both** roots (`envs/prod`, `global/s3_backend`) — no AWS credentials or state bucket needed, so a PR can never read or mutate infrastructure.
 - **`.github/workflows/deploy.yml`**:
   1. Builds `app/` and pushes `ghcr.io/<owner>/demo-app:<sha>` and `:latest`.
   2. Assumes the AWS OIDC role (`secrets.AWS_ROLE_ARN`).
@@ -293,12 +289,12 @@ ENV_NAME=prod AWS_REGION=ap-south-1 bash scripts/failure-drill.sh
 
 ## Cost & Cleanup
 
-- 3 × `t3.micro`/`t3.small` (~$0.01–0.02/hr each) + EBS 8GB each → under ~$1/day if destroyed the same day.
+- 3 × EC2 (`t3.small` control + 2 × `t3.micro` apps, ~$0.01–0.02/hr each) + 3 × 20 GiB gp3 (60 GiB ≈ $0.008/hr) → roughly **$0.05/hr (~$1.20/day)** if destroyed the same day.
 - **Always destroy after demoing:**
 
 ```bash
-cd terraform
+cd terraform/envs/prod
 terraform destroy
 ```
 
-- Keep the S3 state bucket (costs cents) or delete it too.
+- Keep the S3 state bucket (costs cents) or delete it too (`cd terraform/global/s3_backend && terraform destroy`).

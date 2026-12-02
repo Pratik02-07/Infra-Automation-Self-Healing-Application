@@ -26,7 +26,7 @@ jobs:
     name: ${{ inputs.action }}
     runs-on: ubuntu-latest
     env:
-      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      AWS_REGION: ${{ vars.AWS_REGION || 'ap-south-1' }}
       ENV_NAME: ${{ inputs.env_name || vars.ENV_NAME || 'prod' }}
     steps:
       - uses: actions/checkout@v4
@@ -74,7 +74,7 @@ jobs:
           set -euo pipefail
           cd /opt/demo-app
           docker compose up -d --force-recreate
-          for _ in $(seq 1 24); do
+          for _ in $(seq 1 24); d
             if curl -fsS --max-time 5 http://127.0.0.1:8080/health >/dev/null 2>&1; then
               echo "$(date -Is) host=$(hostname) manual_recovery=SUCCESS" | tee -a /var/log/selfheal.log
               exit 0

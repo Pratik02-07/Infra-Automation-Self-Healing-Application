@@ -1,32 +1,9 @@
-locals {
-  common_tags = {
-    Environment = var.env_name
-    Project     = "infrastructure-automation-capstone"
-    ManagedBy   = "terraform"
-  }
-
-  # 1 control node + 2 app servers (capstone architecture)
-  instances = {
-    control = {
-      role          = "control"
-      instance_type = var.instance_type_control
-      subnet_index  = 0
-    }
-    app1 = {
-      role          = "app"
-      instance_type = var.instance_type_app
-      subnet_index  = 0
-    }
-    app2 = {
-      role          = "app"
-      instance_type = var.instance_type_app
-      subnet_index  = 1
-    }
-  }
-}
+# Module wiring only - no resources are declared in an environment root.
+# Variable declarations: variables.tf | Values: terraform.tfvars
+# Tags: locals.tf | Provider: providers.tf | Backend: backend.hcl
 
 module "vpc" {
-  source = "./modules/vpc"
+  source = "../../modules/vpc"
 
   env_name       = var.env_name
   cidr_block     = var.vpc_cidr
@@ -36,7 +13,7 @@ module "vpc" {
 }
 
 module "security_groups" {
-  source = "./modules/security_groups"
+  source = "../../modules/security_groups"
 
   env_name           = var.env_name
   vpc_id             = module.vpc.vpc_id
@@ -51,7 +28,7 @@ module "security_groups" {
 }
 
 module "iam" {
-  source = "./modules/iam"
+  source = "../../modules/iam"
 
   env_name                    = var.env_name
   tags                        = local.common_tags
@@ -61,7 +38,7 @@ module "iam" {
 }
 
 module "ec2" {
-  source   = "./modules/ec2"
+  source   = "../../modules/ec2"
   for_each = local.instances
 
   name                   = each.key
