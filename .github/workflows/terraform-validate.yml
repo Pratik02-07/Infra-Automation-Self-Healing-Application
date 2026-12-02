@@ -4,23 +4,41 @@ on:
   pull_request:
     branches: [main, develop]
   push:
-    branches: [develop]
+    branches: [develop, main]
+
+permissions:
+  contents: read
+
+env:
+  TF_IN_AUTOMATION: "true"
 
 jobs:
   terraform:
     name: Terraform fmt & validate
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: terraform
     steps:
       - uses: actions/checkout@v4
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: "1.9.0"
-      - name: Init (no backend)
-        run: terraform init -backend=false
+          terraform_wrapper: false
+
+      # Whole terraform/ tree, including shared modules/
       - name: Format check
+        working-directory: terraform
         run: terraform fmt -check -recursive
-      - name: Validate
-        run: terraform validate
+
+      # The environment root (partial backend config -> init without backend,
+      # so CI needs no AWS credentials and no state bucket).
+      - name: Init & validate envs/prod
+        working-directory: terraform/envs/prod
+        run: |
+          terraform init -backend=false -input=false
+          terraform validate
+
+      # The state-backend bootstrap root.
+      - name: Init & validate global/s3_backend
+        working-directory: terraform/global/s3_backend
+        run: |
+          terraform init -backend=false -input=false
+          terraform validate

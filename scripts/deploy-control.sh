@@ -4,7 +4,7 @@ set -euo pipefail
 
 BUNDLE_DIR="${BUNDLE_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 ENV_NAME="${ENV_NAME:-prod}"
-AWS_REGION="${AWS_REGION:-us-east-1}"
+AWS_REGION="${AWS_REGION:-ap-south-1}"
 APP_NODES="${APP_NODES:?APP_NODES is required (e.g. app1=10.20.1.10,app2=10.20.2.20)}"
 
 wait_http() {

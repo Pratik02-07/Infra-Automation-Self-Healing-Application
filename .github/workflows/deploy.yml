@@ -60,7 +60,7 @@ jobs:
     needs: build-and-push
     runs-on: ubuntu-latest
     env:
-      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      AWS_REGION: ${{ vars.AWS_REGION || 'ap-south-1' }}
       ENV_NAME: ${{ inputs.env_name || vars.ENV_NAME || 'prod' }}
     steps:
       - uses: actions/checkout@v4

@@ -6,7 +6,7 @@ BUNDLE_DIR="${BUNDLE_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 APP_IMAGE="${APP_IMAGE:?APP_IMAGE is required}"
 APP_VERSION="${APP_VERSION:?APP_VERSION is required}"
 ENV_NAME="${ENV_NAME:-prod}"
-AWS_REGION="${AWS_REGION:-us-east-1}"
+AWS_REGION="${AWS_REGION:-ap-south-1}"
 GHCR_ACTOR="${GHCR_ACTOR:-}"
 
 wait_http() {

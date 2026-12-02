@@ -1,11 +1,11 @@
 #!/bin/bash
 # Failure drills for the self-healing platform via AWS SSM (no SSH/Ansible required).
-# Usage: ENV_NAME=prod AWS_REGION=us-east-1 bash scripts/failure-drill.sh
+# Usage: ENV_NAME=prod AWS_REGION=ap-south-1 bash scripts/failure-drill.sh
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_NAME="${ENV_NAME:-prod}"
-AWS_REGION="${AWS_REGION:-us-east-1}"
+AWS_REGION="${AWS_REGION:-ap-south-1}"
 NON_INTERACTIVE="${NON_INTERACTIVE:-false}"
 FILL_TARGET_PCT="${FILL_TARGET_PCT:-85}"
 PAUSE=5
