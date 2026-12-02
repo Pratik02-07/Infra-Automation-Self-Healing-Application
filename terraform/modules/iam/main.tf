@@ -2,8 +2,19 @@ data "aws_caller_identity" "current" {}
 data "aws_region" "current" {}
 
 locals {
-  ssm_param_prefix = "arn:aws:ssm:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:parameter/infrastructure-automation/${var.env_name}"
-  github_oidc_arn  = var.github_repo == null ? null : (var.create_github_oidc_provider ? aws_iam_openid_connect_provider.github[0].arn : data.aws_iam_openid_connect_provider.github[0].arn)
+  ssm_param_prefix  = "arn:aws:ssm:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:parameter/infrastructure-automation/${var.env_name}"
+  github_oidc_arn   = var.github_repo == null ? null : (var.create_github_oidc_provider ? aws_iam_openid_connect_provider.github[0].arn : data.aws_iam_openid_connect_provider.github[0].arn)
+  github_repo_parts = var.github_repo == null ? [] : split("/", var.github_repo)
+  github_oidc_subs = var.github_repo == null ? [] : concat(
+    [
+      "repo:${var.github_repo}:ref:refs/heads/${var.github_branch}",
+      "repo:${var.github_repo}:environment:*"
+    ],
+    var.github_owner_id != null && var.github_repo_id != null && length(local.github_repo_parts) == 2 ? [
+      "repo:${local.github_repo_parts[0]}@${var.github_owner_id}/${local.github_repo_parts[1]}@${var.github_repo_id}:ref:refs/heads/${var.github_branch}",
+      "repo:${local.github_repo_parts[0]}@${var.github_owner_id}/${local.github_repo_parts[1]}@${var.github_repo_id}:environment:*"
+    ] : []
+  )
 }
 
 # Least-privilege EC2 role: SSM Session Manager + CloudWatch agent + SSM Parameter read
@@ -84,10 +95,7 @@ resource "aws_iam_role" "github_actions" {
           "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
         }
         StringLike = {
-          "token.actions.githubusercontent.com:sub" = [
-            "repo:${var.github_repo}:ref:refs/heads/${var.github_branch}",
-            "repo:${var.github_repo}:environment:*"
-          ]
+          "token.actions.githubusercontent.com:sub" = local.github_oidc_subs
         }
       }
     }]

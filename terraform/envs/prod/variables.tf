@@ -130,6 +130,23 @@ variable "github_repo" {
   description = "GitHub repository (owner/repo) allowed to assume the OIDC deploy role, e.g. pratik/infra-platform"
   type        = string
   default     = null
+
+  validation {
+    condition     = var.github_repo == null ? true : can(regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", var.github_repo))
+    error_message = "github_repo must be in owner/repo format (not a URL)."
+  }
+}
+
+variable "github_owner_id" {
+  description = "Optional numeric GitHub owner ID for immutable OIDC sub claims (owner@id/repo@id)"
+  type        = string
+  default     = null
+}
+
+variable "github_repo_id" {
+  description = "Optional numeric GitHub repository ID for immutable OIDC sub claims (owner@id/repo@id)"
+  type        = string
+  default     = null
 }
 
 variable "github_branch" {

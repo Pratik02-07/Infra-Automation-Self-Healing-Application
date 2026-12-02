@@ -11,6 +11,18 @@ variable "github_repo" {
   default = null
 }
 
+variable "github_owner_id" {
+  description = "Optional numeric GitHub owner ID for immutable OIDC sub claims (owner@id/repo@id)"
+  type        = string
+  default     = null
+}
+
+variable "github_repo_id" {
+  description = "Optional numeric GitHub repository ID for immutable OIDC sub claims (owner@id/repo@id)"
+  type        = string
+  default     = null
+}
+
 variable "github_branch" {
   type    = string
   default = "main"

@@ -31,8 +31,11 @@ module "iam" {
   source = "../../modules/iam"
 
   env_name                    = var.env_name
+  project_tag                 = local.common_tags.Project
   tags                        = local.common_tags
   github_repo                 = var.github_repo
+  github_owner_id             = var.github_owner_id
+  github_repo_id              = var.github_repo_id
   github_branch               = var.github_branch
   create_github_oidc_provider = var.create_github_oidc_provider
 }
