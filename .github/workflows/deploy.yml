@@ -195,5 +195,4 @@ jobs:
           LB="${{ steps.ec2.outputs.control_ip }}"
           curl -fsS "http://${LB}/nginx-health"
           curl -fsS "http://${LB}/health"
-          curl -fsS "http://${LB}:9090/-/ready"
-          echo "Smoke tests passed — LB (http://${LB}) and Prometheus healthy"
+          echo "Smoke tests passed — LB (http://${LB}) healthy (Prometheus/Grafana/Alertmanager verified via SSM)"

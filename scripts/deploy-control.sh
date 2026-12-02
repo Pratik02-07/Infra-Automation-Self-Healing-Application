@@ -77,7 +77,8 @@ PY
 unset SLACK_WEBHOOK_URL
 
 chmod 0644 /opt/nginx/nginx.conf /opt/monitoring/prometheus/prometheus.yml
-chmod 0640 /opt/monitoring/alertmanager/alertmanager.yml
+chown 65534:65534 /opt/monitoring/alertmanager/alertmanager.yml
+chmod 0600 /opt/monitoring/alertmanager/alertmanager.yml
 
 cp "${BUNDLE_DIR}/nginx/docker-compose.yml" /opt/nginx/docker-compose.yml
 cp "${BUNDLE_DIR}/monitoring/prometheus/alert.rules.yml" /opt/monitoring/prometheus/alert.rules.yml
