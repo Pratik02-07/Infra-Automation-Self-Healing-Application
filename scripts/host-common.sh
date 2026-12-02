@@ -53,4 +53,8 @@ for port in "${EXTRA_PORTS[@]}"; do
 done
 firewall-cmd --reload >/dev/null
 
+# firewalld start/reload flushes Docker's iptables chains and drops its D-Bus zone;
+# restart docker so bridge networks and container traffic work.
+systemctl restart docker
+
 timedatectl set-timezone UTC || true
